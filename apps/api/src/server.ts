@@ -9,16 +9,17 @@ import {
   hashSessionToken,
   removeGuildFromAllowlist,
   setGuildAllowlistStatus,
-  type AllowlistStore,
-  type GuildAllowlistStore,
-  type OwnerSessionStore,
 } from "@act/authorization";
-import { getPrismaClient, prismaAllowlistStore } from "@act/database";
+import { disconnectDatabase } from "@act/database";
 import { discordIdSchema } from "@act/contracts";
 import { z } from "zod";
 import { loadApiConfig, type ApiConfig } from "./config.js";
+import type { ApiDependencies } from "./dependencies.js";
 import { createCsrfGuard, createOwnerGuard } from "./owner-guard.js";
 import { createGuildGuard } from "./guild-guard.js";
+import { createPrismaApiDependencies } from "./prisma-dependencies.js";
+
+export type { ApiDependencies } from "./dependencies.js";
 
 const oauthStateCookie = "act_oauth_state";
 const sessionCookie = "act_session";
@@ -32,36 +33,6 @@ const addGuildBodySchema = z.object({
 const statusBodySchema = z.object({ enabled: z.boolean() });
 const oauthTokenSchema = z.object({ access_token: z.string().min(1) });
 const discordUserSchema = z.object({ id: discordIdSchema });
-
-export interface ApiDependencies {
-  ownerSessions: OwnerSessionStore;
-  guildAllowlist: GuildAllowlistStore;
-  allowlist: AllowlistStore;
-}
-
-function createDefaultDependencies(): ApiDependencies {
-  const prisma = getPrismaClient();
-  return {
-    ownerSessions: {
-      async findByTokenHash(tokenHash) {
-        return prisma.ownerSession.findUnique({
-          where: { tokenHash },
-          select: { ownerDiscordId: true, expiresAt: true },
-        });
-      },
-    },
-    guildAllowlist: {
-      async isEnabled(guildId) {
-        const entry = await prisma.guildAllowlist.findUnique({
-          where: { guildId },
-          select: { enabled: true },
-        });
-        return entry?.enabled === true;
-      },
-    },
-    allowlist: prismaAllowlistStore,
-  };
-}
 
 function ownerId(request: { ownerDiscordId: string | null }): string {
   if (!request.ownerDiscordId) throw new Error("Owner guard did not establish an owner identity");
@@ -87,11 +58,15 @@ export function createApiServer(
   dependencies?: ApiDependencies,
   httpFetch: typeof fetch = fetch,
 ): FastifyInstance {
-  const services = dependencies ?? createDefaultDependencies();
+  const services = dependencies ?? createPrismaApiDependencies();
   const app = Fastify({ logger: config.nodeEnv !== "test" });
 
   app.decorateRequest("ownerDiscordId", null);
   app.register(cookie);
+  app.setErrorHandler((error, request, reply) => {
+    request.log.error("API request failed");
+    return reply.code(500).send({ error: "Internal server error" });
+  });
 
   const ownerAuthorizer = createOwnerAuthorizer(config.ownerDiscordId, services.ownerSessions);
   const guildAuthorizer = createGuildAuthorizer(services.guildAllowlist);
@@ -179,12 +154,10 @@ export function createApiServer(
       const sessionToken = randomBytes(32).toString("base64url");
       const csrfToken = randomBytes(32).toString("base64url");
       const expiresAt = new Date(Date.now() + config.sessionTtlSeconds * 1000);
-      await getPrismaClient().ownerSession.create({
-        data: {
-          tokenHash: hashSessionToken(sessionToken),
-          ownerDiscordId: config.ownerDiscordId,
-          expiresAt,
-        },
+      await services.ownerSessions.create({
+        tokenHash: hashSessionToken(sessionToken),
+        ownerDiscordId: config.ownerDiscordId,
+        expiresAt,
       });
 
       reply.setCookie(sessionCookie, sessionToken, {
@@ -210,13 +183,8 @@ export function createApiServer(
     "/api/guilds/:guildId/settings",
     { preHandler: [requireOwner, requireAuthorizedGuild] },
     async (request, reply) => {
-      const settings = await getPrismaClient().guildSettings.findUnique({
-        where: { guildId: request.params.guildId },
-      });
-      const features = await getPrismaClient().featureConfig.findMany({
-        where: { guildId: request.params.guildId },
-        orderBy: { featureKey: "asc" },
-      });
+      const settings = await services.guildSettings.findSettings(request.params.guildId);
+      const features = await services.guildSettings.listFeatureConfigs(request.params.guildId);
       return reply.send({
         guildId: request.params.guildId,
         settings: settings?.settings ?? {},
@@ -226,7 +194,7 @@ export function createApiServer(
   );
 
   app.get("/api/guilds/allowlist", { preHandler: requireOwner }, async () =>
-    getPrismaClient().guildAllowlist.findMany({ orderBy: { createdAt: "asc" } }),
+    services.guildAllowlist.list(),
   );
 
   app.post(
@@ -305,7 +273,7 @@ export function createApiServer(
     async (request, reply) => {
       const token = request.cookies[sessionCookie];
       if (token) {
-        await getPrismaClient().ownerSession.deleteMany({ where: { tokenHash: hashSessionToken(token) } });
+        await services.ownerSessions.revokeByTokenHash(hashSessionToken(token));
       }
       reply.clearCookie(sessionCookie, publicCookieOptions(config));
       reply.clearCookie(csrfCookie, publicCookieOptions(config));
@@ -321,7 +289,7 @@ async function main(): Promise<void> {
   const app = createApiServer(config);
   const close = async () => {
     await app.close();
-    await getPrismaClient().$disconnect();
+    await disconnectDatabase();
   };
 
   process.once("SIGINT", () => void close());

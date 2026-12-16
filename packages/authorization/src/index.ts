@@ -42,12 +42,32 @@ export interface OwnerSession {
   expiresAt: Date;
 }
 
-export interface OwnerSessionStore {
+export interface OwnerSessionReader {
   findByTokenHash(tokenHash: string): Promise<OwnerSession | null>;
 }
 
-export interface GuildAllowlistStore {
+export interface NewOwnerSession extends OwnerSession {
+  tokenHash: string;
+}
+
+export interface OwnerSessionStore extends OwnerSessionReader {
+  create(session: NewOwnerSession): Promise<void>;
+  revokeByTokenHash(tokenHash: string): Promise<void>;
+}
+
+export interface ListedGuildAllowlistEntry {
+  guildId: string;
+  enabled: boolean;
+  reason: string | null;
+  createdAt: Date;
+}
+
+export interface GuildAuthorizationStore {
   isEnabled(guildId: string): Promise<boolean>;
+}
+
+export interface GuildAllowlistStore extends GuildAuthorizationStore {
+  list(): Promise<ListedGuildAllowlistEntry[]>;
 }
 
 export class OwnerAuthorizationError extends Error {
@@ -73,7 +93,7 @@ export function hashSessionToken(token: string): string {
 
 export function createOwnerAuthorizer(
   configuredOwnerId: string,
-  sessions: OwnerSessionStore,
+  sessions: OwnerSessionReader,
   now: () => Date = () => new Date(),
 ): (token: string | undefined) => Promise<string> {
   if (!discordIdSchema.safeParse(configuredOwnerId).success) {
@@ -99,7 +119,7 @@ export function createOwnerAuthorizer(
 }
 
 export function createGuildAuthorizer(
-  allowlist: GuildAllowlistStore,
+  allowlist: GuildAuthorizationStore,
 ): (guildId: string) => Promise<void> {
   return async (guildId) => {
     if (!discordIdSchema.safeParse(guildId).success || !(await allowlist.isEnabled(guildId))) {
