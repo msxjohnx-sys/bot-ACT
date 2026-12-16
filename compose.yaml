@@ -1,0 +1,107 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: act
+      POSTGRES_PASSWORD: ${ACT_DB_PASSWORD:?Set ACT_DB_PASSWORD in .env}
+      POSTGRES_DB: act
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U act -d act"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["sh", "-c", "exec redis-server --requirepass \"$${ACT_REDIS_PASSWORD}\""]
+    environment:
+      ACT_REDIS_PASSWORD: ${ACT_REDIS_PASSWORD:?Set ACT_REDIS_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$${ACT_REDIS_PASSWORD}\" ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build:
+      context: .
+      target: build
+    command: ["npm", "run", "db:migrate"]
+    environment:
+      DATABASE_URL: postgresql://act:${ACT_DB_PASSWORD:?Set ACT_DB_PASSWORD in .env}@postgres:5432/act?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      target: runtime
+    command: ["npm", "run", "start", "--workspace", "@act/api"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://act:${ACT_DB_PASSWORD:?Set ACT_DB_PASSWORD in .env}@postgres:5432/act?schema=public
+      API_PORT: 4000
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:4000:4000"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  bot:
+    build:
+      context: .
+      target: runtime
+    command: ["npm", "run", "start", "--workspace", "@act/bot"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://act:act@postgres:5432/act?schema=public
+      REDIS_URL: redis://:${ACT_REDIS_PASSWORD:?Set ACT_REDIS_PASSWORD in .env}@redis:6379
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  dashboard:
+    build:
+      context: .
+      target: runtime
+    command: ["npm", "run", "start", "--workspace", "@act/dashboard"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      API_INTERNAL_URL: http://api:4000
+      PORT: 3000
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+
+volumes:
+  postgres-data:

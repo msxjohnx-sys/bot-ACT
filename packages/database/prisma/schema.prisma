@@ -1,0 +1,58 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model GuildAllowlist {
+  guildId   String   @id @db.VarChar(20)
+  enabled   Boolean  @default(true)
+  reason    String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([enabled, updatedAt])
+}
+
+model GuildSettings {
+  guildId   String   @id @db.VarChar(20)
+  settings  Json     @default("{}")
+  updatedAt DateTime @updatedAt
+}
+
+model FeatureConfig {
+  id        String   @id @default(cuid())
+  guildId   String   @db.VarChar(20)
+  featureKey String  @db.VarChar(100)
+  enabled   Boolean  @default(true)
+  config    Json     @default("{}")
+  limits    Json     @default("{}")
+  updatedAt DateTime @updatedAt
+
+  @@unique([guildId, featureKey])
+  @@index([guildId, enabled])
+}
+
+model OwnerSession {
+  tokenHash      String   @id @db.Char(64)
+  ownerDiscordId String   @db.VarChar(20)
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id              String   @id @default(cuid())
+  guildId         String?  @db.VarChar(20)
+  actorDiscordId  String?  @db.VarChar(20)
+  action          String   @db.VarChar(100)
+  details         Json     @default("{}")
+  createdAt       DateTime @default(now())
+
+  @@index([guildId, createdAt])
+  @@index([action, createdAt])
+}
