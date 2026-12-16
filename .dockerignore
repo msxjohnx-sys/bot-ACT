@@ -1,0 +1,10 @@
+node_modules
+.git
+.next
+dist
+packages/database/src/generated
+coverage
+.env
+.env.*
+!.env.example
+npm-debug.log

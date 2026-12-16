@@ -1,0 +1,40 @@
+{
+  "name": "act",
+  "private": true,
+  "engines": {
+    "node": ">=22 <27"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace @act/contracts && npm run build --workspace @act/authorization && npm run build --workspace @act/features && npm run build --workspace @act/database && npm run build --workspace @act/api && npm run build --workspace @act/bot && npm run build --workspace @act/dashboard",
+    "lint": "eslint .",
+    "typecheck": "npm run build --workspace @act/contracts && npm run build --workspace @act/authorization && npm run build --workspace @act/features && npm run build --workspace @act/database && npm run typecheck --workspaces --if-present",
+    "test": "npm run build --workspace @act/contracts && npm run build --workspace @act/authorization && npm run build --workspace @act/database && vitest run",
+    "dev:api": "npm run dev --workspace @act/api",
+    "dev:bot": "npm run dev --workspace @act/bot",
+    "dev:dashboard": "npm run dev --workspace @act/dashboard",
+    "db:generate": "npm run generate --workspace @act/database",
+    "db:migrate": "npm run migrate --workspace @act/database"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.30",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.7",
+    "eslint": "^10.17.0",
+    "tsx": "^4.20.3",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "effect": "3.22.1"
+  },
+  "allowScripts": {
+    "@prisma/engines@7.10.1": true,
+    "prisma@7.10.1": true,
+    "esbuild@0.28.2": true
+  }
+}

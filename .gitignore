@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.next/
+coverage/
+*.tsbuildinfo
+packages/database/src/generated/
+.env
+.env.*
+!.env.example
+*.log
+prisma/*.db
